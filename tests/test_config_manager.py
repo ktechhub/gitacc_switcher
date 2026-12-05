@@ -117,6 +117,21 @@ class TestAddAccount:
         config.add_account("test", "Test User", "t@t.com", "/k", "/k.pub", sign=True)
         assert config.get_account("test")["sign"] == "true"
 
+    def test_persists_created_at_when_given(self, config):
+        config.add_account(
+            "test",
+            "Test User",
+            "t@t.com",
+            "/k",
+            "/k.pub",
+            created_at="2026-01-01T00:00:00+00:00",
+        )
+        assert config.get_account("test")["created_at"] == "2026-01-01T00:00:00+00:00"
+
+    def test_omits_created_at_when_not_given(self, config):
+        config.add_account("test", "Test User", "t@t.com", "/k", "/k.pub")
+        assert "created_at" not in config.get_account("test")
+
 
 class TestRemoveAccount:
     def test_removes_account(self, config_with_accounts):

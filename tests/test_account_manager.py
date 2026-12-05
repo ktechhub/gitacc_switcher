@@ -2,6 +2,7 @@
 
 import json
 import pytest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch, MagicMock
 from gitacc_switcher.account_manager import AccountManager
 from gitacc_switcher.config_manager import ConfigManager
@@ -430,6 +431,20 @@ class TestAddAccount:
         _, kwargs = manager.config_manager.add_account.call_args
         assert kwargs["sign"] is False
 
+    def test_records_created_at_timestamp(self, manager, tmp_path):
+        self._setup_add(manager, tmp_path)
+        inputs = ["mywork", "My Work", "work@co.com"]
+        with patch("builtins.input", side_effect=inputs), patch(
+            "gitacc_switcher.account_manager.ask_yes_no", return_value=False
+        ), patch("gitacc_switcher.account_manager.datetime") as mock_datetime:
+            mock_datetime.now.return_value.isoformat.return_value = (
+                "2026-01-01T00:00:00+00:00"
+            )
+            result = manager.add_account()
+        assert result is True
+        _, kwargs = manager.config_manager.add_account.call_args
+        assert kwargs["created_at"] == "2026-01-01T00:00:00+00:00"
+
 
 class TestGetStatus:
     def test_matches_account_by_identity(self, manager):
@@ -656,6 +671,162 @@ class TestRunDoctor:
         report = manager.run_doctor()
 
         assert report["accounts"]["work"]["exists"] is False
+
+    def test_includes_key_ages(self, manager, tmp_path):
+        key = tmp_path / "id_rsa_work"
+        key.write_text("private")
+        key.chmod(0o600)
+        manager.ssh_manager.is_ssh_agent_running.return_value = True
+        old = (datetime.now(timezone.utc) - timedelta(days=400)).isoformat()
+        manager.config_manager.read_accounts.return_value = {
+            "work": {**WORK_ACCOUNT, "private_key": str(key), "created_at": old}
+        }
+        manager.ssh_manager.check_key_file.return_value = {
+            "exists": True,
+            "readable": True,
+            "permissions_ok": True,
+        }
+
+        report = manager.run_doctor()
+
+        assert report["key_ages"]["work"]["stale"] is True
+
+    def test_key_ages_respects_custom_threshold(self, manager):
+        manager.ssh_manager.is_ssh_agent_running.return_value = True
+        recent = (datetime.now(timezone.utc) - timedelta(days=10)).isoformat()
+        manager.config_manager.read_accounts.return_value = {
+            "work": {**WORK_ACCOUNT, "created_at": recent}
+        }
+        manager.ssh_manager.check_key_file.return_value = {
+            "exists": True,
+            "readable": True,
+            "permissions_ok": True,
+        }
+
+        report = manager.run_doctor(max_key_age_days=5)
+
+        assert report["key_ages"]["work"]["stale"] is True
+
+
+class TestCheckKeyAges:
+    def test_skips_accounts_without_created_at(self, manager):
+        manager.config_manager.read_accounts.return_value = {"work": WORK_ACCOUNT}
+        assert manager.check_key_ages() == {}
+
+    def test_flags_stale_key(self, manager):
+        old = (datetime.now(timezone.utc) - timedelta(days=400)).isoformat()
+        manager.config_manager.read_accounts.return_value = {
+            "work": {**WORK_ACCOUNT, "created_at": old}
+        }
+        ages = manager.check_key_ages(max_age_days=365)
+        assert ages["work"]["stale"] is True
+        assert ages["work"]["age_days"] >= 400
+
+    def test_does_not_flag_recent_key(self, manager):
+        recent = datetime.now(timezone.utc).isoformat()
+        manager.config_manager.read_accounts.return_value = {
+            "work": {**WORK_ACCOUNT, "created_at": recent}
+        }
+        ages = manager.check_key_ages(max_age_days=365)
+        assert ages["work"]["stale"] is False
+
+    def test_custom_threshold(self, manager):
+        created = (datetime.now(timezone.utc) - timedelta(days=10)).isoformat()
+        manager.config_manager.read_accounts.return_value = {
+            "work": {**WORK_ACCOUNT, "created_at": created}
+        }
+        ages = manager.check_key_ages(max_age_days=5)
+        assert ages["work"]["stale"] is True
+
+    def test_skips_unparseable_created_at(self, manager):
+        manager.config_manager.read_accounts.return_value = {
+            "work": {**WORK_ACCOUNT, "created_at": "not-a-date"}
+        }
+        assert manager.check_key_ages() == {}
+
+
+class TestRotateKey:
+    def test_fails_when_account_not_found(self, manager):
+        manager.config_manager.get_account.return_value = None
+        assert manager.rotate_key("ghost") is False
+
+    def test_fails_when_key_type_cannot_be_inferred(self, manager):
+        manager.config_manager.get_account.return_value = {
+            **WORK_ACCOUNT,
+            "private_key": "/home/user/.ssh/custom_key",
+        }
+        assert manager.rotate_key("work") is False
+        manager.ssh_manager.overwrite_ssh_key.assert_not_called()
+
+    def test_cancelled_confirmation_does_not_rotate(self, manager):
+        manager.config_manager.get_account.return_value = WORK_ACCOUNT
+        with patch("gitacc_switcher.account_manager.ask_yes_no", return_value=False):
+            assert manager.rotate_key("work") is False
+        manager.ssh_manager.overwrite_ssh_key.assert_not_called()
+
+    def test_passphrase_mismatch_fails(self, manager):
+        manager.config_manager.get_account.return_value = WORK_ACCOUNT
+        with patch(
+            "gitacc_switcher.account_manager.ask_yes_no", side_effect=[True, True]
+        ), patch("getpass.getpass", side_effect=["pass1", "pass2"]):
+            assert manager.rotate_key("work") is False
+        manager.ssh_manager.overwrite_ssh_key.assert_not_called()
+
+    def test_fails_when_ssh_key_regeneration_fails(self, manager):
+        manager.config_manager.get_account.return_value = WORK_ACCOUNT
+        manager.ssh_manager.overwrite_ssh_key.return_value = (None, None)
+        with patch(
+            "gitacc_switcher.account_manager.ask_yes_no", side_effect=[True, False]
+        ):
+            assert manager.rotate_key("work") is False
+
+    def test_fails_when_config_update_fails(self, manager):
+        manager.config_manager.get_account.return_value = WORK_ACCOUNT
+        manager.ssh_manager.overwrite_ssh_key.return_value = (
+            "/home/user/.ssh/id_rsa_work",
+            "/home/user/.ssh/id_rsa_work.pub",
+        )
+        manager.config_manager.update_account_field.return_value = False
+        with patch(
+            "gitacc_switcher.account_manager.ask_yes_no", side_effect=[True, False]
+        ):
+            assert manager.rotate_key("work") is False
+
+    def test_happy_path_regenerates_key_and_updates_created_at(self, manager):
+        manager.config_manager.get_account.return_value = WORK_ACCOUNT
+        manager.ssh_manager.overwrite_ssh_key.return_value = (
+            "/home/user/.ssh/id_rsa_work",
+            "/home/user/.ssh/id_rsa_work.pub",
+        )
+        manager.config_manager.update_account_field.return_value = True
+        manager.ssh_manager.get_public_key_content.return_value = "ssh-rsa AAAA work"
+        with patch(
+            "gitacc_switcher.account_manager.ask_yes_no", side_effect=[True, False]
+        ):
+            assert manager.rotate_key("work") is True
+
+        manager.ssh_manager.overwrite_ssh_key.assert_called_once_with(
+            "rsa", "work", "work@company.com", None
+        )
+        args, _ = manager.config_manager.update_account_field.call_args
+        assert args[0] == "work"
+        assert args[1] == "created_at"
+
+    def test_happy_path_with_passphrase(self, manager):
+        manager.config_manager.get_account.return_value = WORK_ACCOUNT
+        manager.ssh_manager.overwrite_ssh_key.return_value = (
+            "/home/user/.ssh/id_rsa_work",
+            "/home/user/.ssh/id_rsa_work.pub",
+        )
+        manager.config_manager.update_account_field.return_value = True
+        with patch(
+            "gitacc_switcher.account_manager.ask_yes_no", side_effect=[True, True]
+        ), patch("getpass.getpass", side_effect=["secret", "secret"]):
+            assert manager.rotate_key("work") is True
+
+        manager.ssh_manager.overwrite_ssh_key.assert_called_once_with(
+            "rsa", "work", "work@company.com", "secret"
+        )
 
 
 class TestAddHostAlias:

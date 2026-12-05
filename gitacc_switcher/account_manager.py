@@ -3,6 +3,7 @@
 import getpass
 import json
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Dict, List
 from .config_manager import ConfigManager
@@ -98,8 +99,15 @@ class AccountManager:
             return False
 
         # Add to .gitacc file
+        created_at = datetime.now(timezone.utc).isoformat()
         success = self.config_manager.add_account(
-            account_name, git_name, email, private_key, public_key, sign=sign
+            account_name,
+            git_name,
+            email,
+            private_key,
+            public_key,
+            sign=sign,
+            created_at=created_at,
         )
         if not success:
             echo_color("r", "Failed to save account info!")
@@ -451,17 +459,23 @@ class AccountManager:
         """
         return self.ssh_manager.list_host_aliases()
 
-    def run_doctor(self) -> Dict[str, object]:
+    def run_doctor(self, max_key_age_days: int = 365) -> Dict[str, object]:
         """Run read-only health checks on the SSH agent and managed key files.
 
-        Checks whether the SSH agent is running and reachable, and whether
-        each registered account's private key file exists, is readable, and
-        has safe permissions. Makes no changes.
+        Checks whether the SSH agent is running and reachable, whether each
+        registered account's private key file exists, is readable, and has
+        safe permissions, and flags accounts whose key is older than
+        `max_key_age_days`. Makes no changes.
+
+        Args:
+            max_key_age_days: Age in days above which a key is flagged as
+                stale (default: 365, i.e. 12 months).
 
         Returns:
-            Dictionary with 'agent_running' (bool) and 'accounts' (dict
-            mapping account name to its key-file check result — see
-            SSHManager.check_key_file).
+            Dictionary with 'agent_running' (bool), 'accounts' (dict mapping
+            account name to its key-file check result — see
+            SSHManager.check_key_file), and 'key_ages' (dict mapping account
+            name to its key-age check result — see check_key_ages).
         """
         agent_running = self.ssh_manager.is_ssh_agent_running()
 
@@ -478,7 +492,153 @@ class AccountManager:
                 continue
             account_checks[account_name] = self.ssh_manager.check_key_file(private_key)
 
-        return {"agent_running": agent_running, "accounts": account_checks}
+        return {
+            "agent_running": agent_running,
+            "accounts": account_checks,
+            "key_ages": self.check_key_ages(max_key_age_days),
+        }
+
+    def check_key_ages(self, max_age_days: int = 365) -> Dict[str, Dict[str, object]]:
+        """Flag registered accounts whose SSH key is older than a threshold.
+
+        Accounts with no recorded creation date (e.g. generated before this
+        tracking existed, or imported without it) are skipped rather than
+        flagged. Read-only; makes no changes.
+
+        Args:
+            max_age_days: Age in days above which a key is considered stale
+                (default: 365, i.e. 12 months).
+
+        Returns:
+            Dictionary mapping account name to {"created_at", "age_days",
+            "stale"} for every account that has a recorded creation date.
+        """
+        accounts = self.config_manager.read_accounts()
+        now = datetime.now(timezone.utc)
+
+        result = {}
+        for account_name, account_info in accounts.items():
+            created_at = account_info.get("created_at")
+            if not created_at:
+                continue
+            try:
+                created = datetime.fromisoformat(created_at)
+            except ValueError:
+                continue
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=timezone.utc)
+
+            age_days = (now - created).days
+            result[account_name] = {
+                "created_at": created_at,
+                "age_days": age_days,
+                "stale": age_days > max_age_days,
+            }
+
+        return result
+
+    @staticmethod
+    def _infer_key_type(private_key_path: str, account_name: str) -> Optional[str]:
+        """Infer an account's SSH key type from its gitacc-managed key path.
+
+        Reverses the `id_<key_type>_<account_name>` naming `generate_ssh_key`
+        uses, so a key can be rotated with the same algorithm it was
+        created with.
+
+        Args:
+            private_key_path: The account's recorded private key path
+            account_name: The account identifier
+
+        Returns:
+            The key type (e.g. "rsa", "ed25519") or None if the path doesn't
+            match the expected naming pattern
+        """
+        if not private_key_path:
+            return None
+
+        filename = Path(private_key_path).name
+        prefix = "id_"
+        suffix = f"_{account_name}"
+        if not filename.startswith(prefix) or not filename.endswith(suffix):
+            return None
+
+        key_type = filename[len(prefix) : -len(suffix)]
+        return key_type or None
+
+    def rotate_key(self, account_name: str) -> bool:
+        """Regenerate the SSH key pair for an existing account.
+
+        Reuses the same key type and file path the account already has, so
+        the new key replaces the old one in place; any host aliases or
+        signing config pointing at that path keep working unchanged. Resets
+        the account's recorded creation date to now.
+
+        Args:
+            account_name: Account whose key should be rotated
+
+        Returns:
+            True if successful, False otherwise
+        """
+        account_info = self.config_manager.get_account(account_name)
+        if not account_info:
+            echo_color("r", f'Account "{account_name}" not found!')
+            return False
+
+        private_key = account_info.get("private_key", "")
+        email = account_info.get("email", "")
+        key_type = self._infer_key_type(private_key, account_name)
+        if not key_type:
+            echo_color(
+                "r",
+                f'Could not determine the SSH key type for "{account_name}" '
+                f'from "{private_key}"; rotation requires a gitacc-managed '
+                "key path.",
+            )
+            return False
+
+        echo_color(
+            "y",
+            f'This will replace the existing SSH key for "{account_name}". '
+            "Any remote services (e.g. GitHub) using the old public key "
+            "will need the new one.",
+        )
+        if not ask_yes_no(f'Rotate the SSH key for "{account_name}"?'):
+            echo_color("y", "Rotation cancelled.")
+            return False
+
+        passphrase = None
+        if ask_yes_no("Do you want to add a passphrase to the new SSH key?"):
+            passphrase = getpass.getpass("Enter passphrase (will be hidden): ")
+            if passphrase:
+                passphrase_confirm = getpass.getpass("Confirm passphrase: ")
+                if passphrase != passphrase_confirm:
+                    echo_color("r", "Passphrases do not match!")
+                    return False
+            else:
+                echo_color("y", "No passphrase set (empty passphrase).")
+
+        new_private_key, new_public_key = self.ssh_manager.overwrite_ssh_key(
+            key_type, account_name, email, passphrase
+        )
+        if not new_private_key or not new_public_key:
+            echo_color("r", "Failed to regenerate SSH key!")
+            return False
+
+        created_at = datetime.now(timezone.utc).isoformat()
+        if not self.config_manager.update_account_field(
+            account_name, "created_at", created_at
+        ):
+            echo_color("r", "Key regenerated, but failed to update creation date!")
+            return False
+
+        echo_color("g", f'SSH key rotated for account "{account_name}"!')
+        public_key_content = self.ssh_manager.get_public_key_content(new_public_key)
+        if public_key_content:
+            echo_color("g", "Your new SSH public key is:")
+            print(public_key_content)
+            echo_color("g", "Paste it to your SSH keys in GitHub or server.")
+
+        return True
 
     def get_status(self, repo_path: Optional[Path] = None) -> Dict[str, object]:
         """Report the currently active Git identity and SSH agent key, and

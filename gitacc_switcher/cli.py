@@ -52,6 +52,7 @@ class CLI:
         self._add_init_command(subparsers)
         self._add_verify_command(subparsers)
         self._add_update_command(subparsers)
+        self._add_rotate_command(subparsers)
         self._add_autocomplete_command(subparsers)
         self._add_rule_command(subparsers)
         self._add_alias_command(subparsers)
@@ -87,6 +88,7 @@ Examples:
   gitacc init myaccount         Initialize repo with account validation
   gitacc verify                 Verify current account matches repo
   gitacc update myaccount       Update Git name for an account
+  gitacc rotate myaccount       Regenerate the SSH key for an account
   gitacc rule add work ~/work   Auto-switch to "work" inside that directory
   gitacc rule hook bash         Print the shell hook (add to ~/.bashrc)
   gitacc alias add work github-work   Bind a Host alias to an account's key
@@ -190,8 +192,16 @@ Examples:
             "doctor",
             help="Run health checks on the SSH agent and managed keys",
             description="Check that the SSH agent is running and reachable, "
-            "and that each registered account's key file exists and has "
-            "safe permissions. Read-only.",
+            "that each registered account's key file exists and has safe "
+            "permissions, and flag keys older than the age threshold. "
+            "Read-only.",
+        )
+        parser.add_argument(
+            "--max-key-age-days",
+            dest="max_key_age_days",
+            type=int,
+            default=365,
+            help="Age in days above which a key is flagged as stale " "(default: 365)",
         )
         parser.set_defaults(func=self._handle_doctor)
 
@@ -259,6 +269,23 @@ Examples:
         if argcomplete:
             account_arg.completer = lambda **kwargs: get_account_names()
         parser.set_defaults(func=self._handle_update)
+
+    def _add_rotate_command(self, subparsers: argparse._SubParsersAction) -> None:
+        """Add the 'rotate' command parser."""
+        parser = subparsers.add_parser(
+            "rotate",
+            help="Regenerate the SSH key for an account",
+            description="Regenerate (rotate) the SSH key pair for an "
+            "existing account, replacing the old key in place and "
+            "resetting its recorded creation date",
+        )
+        account_arg = parser.add_argument(
+            "account_name",
+            help="Account whose key should be rotated",
+        )
+        if argcomplete:
+            account_arg.completer = lambda **kwargs: get_account_names()
+        parser.set_defaults(func=self._handle_rotate)
 
     def _add_autocomplete_command(self, subparsers: argparse._SubParsersAction) -> None:
         """Add the 'autocomplete' command parser."""
@@ -641,7 +668,8 @@ Examples:
 
     def _handle_doctor(self, args: argparse.Namespace) -> int:
         """Handle the 'doctor' command."""
-        report = self.account_manager.run_doctor()
+        max_key_age_days = getattr(args, "max_key_age_days", 365)
+        report = self.account_manager.run_doctor(max_key_age_days=max_key_age_days)
         all_ok = True
 
         if report.get("agent_running"):
@@ -671,6 +699,17 @@ Examples:
             else:
                 echo_color("g", f'✓ Account "{account_name}": key file OK')
 
+        key_ages = report.get("key_ages", {})
+        for account_name, age_info in key_ages.items():
+            if age_info.get("stale"):
+                echo_color(
+                    "y",
+                    f'⚠ Account "{account_name}": SSH key is '
+                    f'{age_info.get("age_days")} days old '
+                    f'(created {age_info.get("created_at")}) — consider '
+                    f'"gitacc rotate {account_name}"',
+                )
+
         return 0 if all_ok else 1
 
     def _handle_init(self, args: argparse.Namespace) -> int:
@@ -691,6 +730,11 @@ Examples:
             args.new_email,
             new_sign=getattr(args, "sign", None),
         )
+        return 0 if success else 1
+
+    def _handle_rotate(self, args: argparse.Namespace) -> int:
+        """Handle the 'rotate' command."""
+        success = self.account_manager.rotate_key(args.account_name)
         return 0 if success else 1
 
     def _handle_rule_add(self, args: argparse.Namespace) -> int:
