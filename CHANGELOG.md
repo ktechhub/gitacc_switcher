@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.9.0](https://github.com/ktechhub/gitacc_switcher/compare/gitacc-switcher-v1.8.0...gitacc-switcher-v1.9.0) (2026-12-05)
+
+
+### Features
+
+* track SSH key creation date and add gitacc rotate ([0e9e8e2](https://github.com/ktechhub/gitacc_switcher/commit/0e9e8e24b0cf57505ec1cd854ac70f1bbb9088aa))
+* track SSH key creation date and add gitacc rotate ([#64](https://github.com/ktechhub/gitacc_switcher/issues/64)) ([23edf64](https://github.com/ktechhub/gitacc_switcher/commit/23edf64b410c753aac3dc154b45ca2302f4df696))
+
 ## [1.8.0](https://github.com/ktechhub/gitacc_switcher/compare/gitacc-switcher-v1.7.0...gitacc-switcher-v1.8.0) (2026-11-28)
 
 
