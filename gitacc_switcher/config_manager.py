@@ -304,6 +304,7 @@ class ConfigManager:
         private_key: str,
         public_key: str,
         sign: bool = False,
+        created_at: Optional[str] = None,
     ) -> bool:
         """Add account to .gitacc file.
 
@@ -315,6 +316,8 @@ class ConfigManager:
             public_key: Path to public SSH key
             sign: Whether to sign commits with this account's SSH key when
                 switched to (sets user.signingkey/gpg.format/commit.gpgsign)
+            created_at: ISO 8601 timestamp of when the key was generated. Omit
+                to leave unset (e.g. when the caller doesn't track it).
 
         Returns:
             True if successful, False otherwise
@@ -327,6 +330,8 @@ class ConfigManager:
                 f.write(f"\tprivate_key = {private_key}\n")
                 f.write(f"\tpublic_key = {public_key}\n")
                 f.write(f"\tsign = {'true' if sign else 'false'}\n")
+                if created_at:
+                    f.write(f"\tcreated_at = {created_at}\n")
             return True
         except Exception:
             return False

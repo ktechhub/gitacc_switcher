@@ -82,6 +82,19 @@ class TestParserCommands:
     def test_doctor_command(self, cli):
         assert cli.parser.parse_args(["doctor"]).command == "doctor"
 
+    def test_doctor_max_key_age_days_default(self, cli):
+        args = cli.parser.parse_args(["doctor"])
+        assert args.max_key_age_days == 365
+
+    def test_doctor_max_key_age_days_custom(self, cli):
+        args = cli.parser.parse_args(["doctor", "--max-key-age-days", "30"])
+        assert args.max_key_age_days == 30
+
+    def test_rotate_parses_account(self, cli):
+        args = cli.parser.parse_args(["rotate", "mywork"])
+        assert args.command == "rotate"
+        assert args.account_name == "mywork"
+
     def test_update_no_flags(self, cli):
         args = cli.parser.parse_args(["update", "mywork"])
         assert args.account_name == "mywork"
@@ -289,6 +302,64 @@ class TestHandlers:
         assert result == 0
         assert "No accounts registered yet." in out
 
+    def test_handle_doctor_flags_stale_key(self, cli, capsys):
+        cli.account_manager.run_doctor.return_value = {
+            "agent_running": True,
+            "accounts": {
+                "work": {"exists": True, "readable": True, "permissions_ok": True}
+            },
+            "key_ages": {
+                "work": {
+                    "created_at": "2024-01-01T00:00:00+00:00",
+                    "age_days": 400,
+                    "stale": True,
+                }
+            },
+        }
+        result = cli._handle_doctor(argparse.Namespace())
+        out = capsys.readouterr().out
+        assert result == 0
+        assert "SSH key is 400 days old" in out
+        assert "gitacc rotate work" in out
+
+    def test_handle_doctor_does_not_flag_fresh_key(self, cli, capsys):
+        cli.account_manager.run_doctor.return_value = {
+            "agent_running": True,
+            "accounts": {
+                "work": {"exists": True, "readable": True, "permissions_ok": True}
+            },
+            "key_ages": {
+                "work": {
+                    "created_at": "2026-01-01T00:00:00+00:00",
+                    "age_days": 5,
+                    "stale": False,
+                }
+            },
+        }
+        result = cli._handle_doctor(argparse.Namespace())
+        out = capsys.readouterr().out
+        assert result == 0
+        assert "SSH key is" not in out
+
+    def test_handle_doctor_passes_max_key_age_days(self, cli):
+        cli.account_manager.run_doctor.return_value = {
+            "agent_running": True,
+            "accounts": {},
+        }
+        cli._handle_doctor(argparse.Namespace(max_key_age_days=30))
+        cli.account_manager.run_doctor.assert_called_once_with(max_key_age_days=30)
+
+    def test_handle_rotate_success(self, cli):
+        cli.account_manager.rotate_key.return_value = True
+        args = argparse.Namespace(account_name="work")
+        assert cli._handle_rotate(args) == 0
+        cli.account_manager.rotate_key.assert_called_once_with("work")
+
+    def test_handle_rotate_failure(self, cli):
+        cli.account_manager.rotate_key.return_value = False
+        args = argparse.Namespace(account_name="work")
+        assert cli._handle_rotate(args) == 1
+
     def test_handle_init_success(self, cli):
         cli.account_manager.init_repo.return_value = True
         assert cli._handle_init(argparse.Namespace(account_name="work")) == 0
@@ -435,6 +506,13 @@ class TestRun:
         with patch.object(sys, "argv", ["gitacc", "doctor"]):
             result = cli.run()
         assert result == 0
+
+    def test_rotate_command_runs(self, cli):
+        cli.account_manager.rotate_key.return_value = True
+        with patch.object(sys, "argv", ["gitacc", "rotate", "work"]):
+            result = cli.run()
+        assert result == 0
+        cli.account_manager.rotate_key.assert_called_once_with("work")
 
 
 # ---------------------------------------------------------------------------
