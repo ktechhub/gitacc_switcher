@@ -153,6 +153,34 @@ Kill the SSH agent and unset the global Git user config.
 gitacc logout
 ```
 
+### `gitacc prompt`
+
+Print just the currently matched account name (or nothing if no managed account matches), with
+minimal startup overhead — meant to be called on every shell prompt render, not read by a human.
+
+```bash
+gitacc prompt
+```
+
+Wiring it into a prompt:
+
+```bash
+# bash (~/.bashrc)
+PS1='[$(gitacc prompt)] \w\$ '
+
+# zsh (~/.zshrc)
+setopt PROMPT_SUBST
+PROMPT='[$(gitacc prompt)] %~%# '
+```
+
+```toml
+# starship (~/.config/starship.toml)
+[custom.gitacc]
+command = "gitacc prompt"
+when = true
+format = "[$output]($style) "
+```
+
 ### `gitacc rule add <account> [directory]` / `gitacc rule remove [directory]` / `gitacc rule list`
 
 Opt-in, direnv-style directory-based auto-switching: bind an account to a directory (and
