@@ -446,6 +446,41 @@ class TestAddAccount:
         assert kwargs["created_at"] == "2026-01-01T00:00:00+00:00"
 
 
+class TestGetActiveAccountName:
+    def test_matches_account_by_identity(self, manager):
+        manager.config_manager.is_git_repo.return_value = False
+        manager.config_manager.get_current_git_config.return_value = {
+            "name": "Work User",
+            "email": "work@company.com",
+        }
+        manager.config_manager.read_accounts.return_value = {"work": WORK_ACCOUNT}
+
+        assert manager.get_active_account_name() == "work"
+        manager.ssh_manager.is_ssh_agent_running.assert_not_called()
+
+    def test_no_match_when_identity_unknown(self, manager):
+        manager.config_manager.is_git_repo.return_value = False
+        manager.config_manager.get_current_git_config.return_value = {
+            "name": "Someone Else",
+            "email": "someone@else.com",
+        }
+        manager.config_manager.read_accounts.return_value = {"work": WORK_ACCOUNT}
+
+        assert manager.get_active_account_name() is None
+
+    def test_uses_local_git_config_inside_repo(self, manager):
+        manager.config_manager.is_git_repo.return_value = True
+        manager.config_manager.get_current_git_config_local.return_value = {
+            "name": "Work User",
+            "email": "work@company.com",
+        }
+        manager.config_manager.read_accounts.return_value = {"work": WORK_ACCOUNT}
+
+        assert manager.get_active_account_name() == "work"
+        manager.config_manager.get_current_git_config_local.assert_called_once()
+        manager.config_manager.get_current_git_config.assert_not_called()
+
+
 class TestGetStatus:
     def test_matches_account_by_identity(self, manager):
         manager.config_manager.is_git_repo.return_value = False

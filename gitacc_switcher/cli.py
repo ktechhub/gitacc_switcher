@@ -48,6 +48,7 @@ class CLI:
         self._add_list_command(subparsers)
         self._add_logout_command(subparsers)
         self._add_status_command(subparsers)
+        self._add_prompt_command(subparsers)
         self._add_doctor_command(subparsers)
         self._add_init_command(subparsers)
         self._add_verify_command(subparsers)
@@ -84,6 +85,7 @@ Examples:
   gitacc list                   List all registered accounts
   gitacc logout                 Logout current account
   gitacc status                 Show the currently active account
+  gitacc prompt                 Print active account name (for shell prompts)
   gitacc doctor                 Run health checks on the SSH agent and keys
   gitacc init myaccount         Initialize repo with account validation
   gitacc verify                 Verify current account matches repo
@@ -185,6 +187,17 @@ Examples:
             "and which managed account (if any) matches",
         )
         parser.set_defaults(func=self._handle_status)
+
+    def _add_prompt_command(self, subparsers: argparse._SubParsersAction) -> None:
+        """Add the 'prompt' command parser."""
+        parser = subparsers.add_parser(
+            "prompt",
+            help="Print the active account name for shell prompt integration",
+            description="Print just the matched account name (or nothing if "
+            "unmatched), with minimal startup overhead, for embedding in a "
+            "shell prompt.",
+        )
+        parser.set_defaults(func=self._handle_prompt)
 
     def _add_doctor_command(self, subparsers: argparse._SubParsersAction) -> None:
         """Add the 'doctor' command parser."""
@@ -664,6 +677,13 @@ Examples:
         else:
             echo_color("y", "SSH agent is not running.")
 
+        return 0
+
+    def _handle_prompt(self, args: argparse.Namespace) -> int:
+        """Handle the 'prompt' command."""
+        matched_account = self.account_manager.get_active_account_name()
+        if matched_account:
+            print(matched_account)
         return 0
 
     def _handle_doctor(self, args: argparse.Namespace) -> int:

@@ -72,6 +72,9 @@ class TestParserCommands:
     def test_status_command(self, cli):
         assert cli.parser.parse_args(["status"]).command == "status"
 
+    def test_prompt_command(self, cli):
+        assert cli.parser.parse_args(["prompt"]).command == "prompt"
+
     def test_init_parses_account(self, cli):
         args = cli.parser.parse_args(["init", "mywork"])
         assert args.account_name == "mywork"
@@ -232,6 +235,20 @@ class TestHandlers:
         assert result == 0
         assert "(not set)" in out
         assert "SSH agent is not running." in out
+
+    def test_handle_prompt_matched(self, cli, capsys):
+        cli.account_manager.get_active_account_name.return_value = "work"
+        result = cli._handle_prompt(argparse.Namespace())
+        out = capsys.readouterr().out
+        assert result == 0
+        assert out == "work\n"
+
+    def test_handle_prompt_no_match(self, cli, capsys):
+        cli.account_manager.get_active_account_name.return_value = None
+        result = cli._handle_prompt(argparse.Namespace())
+        out = capsys.readouterr().out
+        assert result == 0
+        assert out == ""
 
     def test_handle_doctor_all_ok(self, cli, capsys):
         cli.account_manager.run_doctor.return_value = {
@@ -495,6 +512,12 @@ class TestRun:
             "matched_key_account": None,
         }
         with patch.object(sys, "argv", ["gitacc", "status"]):
+            result = cli.run()
+        assert result == 0
+
+    def test_prompt_command_runs(self, cli):
+        cli.account_manager.get_active_account_name.return_value = "work"
+        with patch.object(sys, "argv", ["gitacc", "prompt"]):
             result = cli.run()
         assert result == 0
 

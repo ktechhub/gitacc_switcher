@@ -5,7 +5,7 @@ import json
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional, Dict, List
+from typing import Optional, Dict, List, Tuple
 from .config_manager import ConfigManager
 from .ssh_manager import SSHManager
 from .hook_manager import HookManager
@@ -640,21 +640,17 @@ class AccountManager:
 
         return True
 
-    def get_status(self, repo_path: Optional[Path] = None) -> Dict[str, object]:
-        """Report the currently active Git identity and SSH agent key, and
-        which registered account (if any) they match.
+    def _match_current_account(
+        self, repo_path: Optional[Path] = None
+    ) -> Tuple[Optional[str], Optional[str], Optional[str], Dict[str, dict]]:
+        """Resolve the current Git identity and the account it matches.
 
-        Read-only: makes no changes to Git config, the SSH agent, or any
-        managed files.
-
-        Args:
-            repo_path: Path to repository (default: current directory). Used
-                to resolve local Git config when run inside a repo.
+        Shared by ``get_status`` and ``get_active_account_name``. Does not
+        touch the SSH agent, so callers that only need the matched account
+        name can skip that overhead.
 
         Returns:
-            Dictionary with the current name/email, the matched account name
-            (or None), whether the SSH agent is running, and which account
-            (if any) the currently loaded agent key belongs to.
+            Tuple of (current_name, current_email, matched_account, accounts).
         """
         if self.config_manager.is_git_repo(repo_path):
             current_config = self.config_manager.get_current_git_config_local(repo_path)
@@ -676,6 +672,47 @@ class AccountManager:
             ):
                 matched_account = account_name
                 break
+
+        return current_name, current_email, matched_account, accounts
+
+    def get_active_account_name(
+        self, repo_path: Optional[Path] = None
+    ) -> Optional[str]:
+        """Return the managed account name matching the current Git identity.
+
+        Minimal-output counterpart to ``get_status`` for shell prompt
+        integration: skips the SSH agent check to keep startup overhead low
+        enough to call on every prompt render.
+
+        Args:
+            repo_path: Path to repository (default: current directory). Used
+                to resolve local Git config when run inside a repo.
+
+        Returns:
+            The matched account name, or None if no managed account matches.
+        """
+        _, _, matched_account, _ = self._match_current_account(repo_path)
+        return matched_account
+
+    def get_status(self, repo_path: Optional[Path] = None) -> Dict[str, object]:
+        """Report the currently active Git identity and SSH agent key, and
+        which registered account (if any) they match.
+
+        Read-only: makes no changes to Git config, the SSH agent, or any
+        managed files.
+
+        Args:
+            repo_path: Path to repository (default: current directory). Used
+                to resolve local Git config when run inside a repo.
+
+        Returns:
+            Dictionary with the current name/email, the matched account name
+            (or None), whether the SSH agent is running, and which account
+            (if any) the currently loaded agent key belongs to.
+        """
+        current_name, current_email, matched_account, accounts = (
+            self._match_current_account(repo_path)
+        )
 
         agent_running = self.ssh_manager.is_ssh_agent_running()
         agent_fingerprints = (
