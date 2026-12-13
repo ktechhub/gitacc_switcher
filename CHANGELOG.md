@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.9.0](https://github.com/ktechhub/gitacc_switcher/compare/gitacc-switcher-v1.8.0...gitacc-switcher-v1.9.0) (2026-12-13)
+
+
+### Features
+
+* add gitacc prompt for shell prompt integration ([fe3d1d3](https://github.com/ktechhub/gitacc_switcher/commit/fe3d1d3552e0ca147a2461928d2bb5f9215598e3))
+* add gitacc prompt for shell prompt integration ([#66](https://github.com/ktechhub/gitacc_switcher/issues/66)) ([01f0d93](https://github.com/ktechhub/gitacc_switcher/commit/01f0d93d05be3150d6b79c9083170bc5e30b8777))
+* track SSH key creation date and add gitacc rotate ([0e9e8e2](https://github.com/ktechhub/gitacc_switcher/commit/0e9e8e24b0cf57505ec1cd854ac70f1bbb9088aa))
+* track SSH key creation date and add gitacc rotate ([#64](https://github.com/ktechhub/gitacc_switcher/issues/64)) ([23edf64](https://github.com/ktechhub/gitacc_switcher/commit/23edf64b410c753aac3dc154b45ca2302f4df696))
+
 ## [1.8.0](https://github.com/ktechhub/gitacc_switcher/compare/gitacc-switcher-v1.7.0...gitacc-switcher-v1.8.0) (2026-11-28)
 
 
