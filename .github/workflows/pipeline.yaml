@@ -48,6 +48,23 @@ jobs:
       - name: Run tests
         run: pytest --verbose --cov=gitacc_switcher tests/
 
+  pypi-install:
+    name: Install from PyPI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install gitacc-switcher from PyPI
+        run: pip install gitacc-switcher
+
+      - name: Run sanity commands
+        run: |
+          gitacc --version
+          gitacc --help
+          gitacc list
+
   build:
     name: Build distribution
     runs-on: ubuntu-latest
