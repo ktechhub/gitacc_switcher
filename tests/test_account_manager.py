@@ -51,6 +51,62 @@ class TestListAccounts:
         assert manager.list_accounts() == []
 
 
+class TestListAccountsVerbose:
+    def test_includes_fingerprint_and_host_alias(self, manager):
+        manager.config_manager.read_accounts.return_value = {"work": WORK_ACCOUNT}
+        manager.ssh_manager.get_key_fingerprint.return_value = "SHA256:abc123"
+        manager.ssh_manager.list_host_aliases.return_value = {
+            "github-work": {
+                "hostname": "github.com",
+                "user": "git",
+                "identity_file": WORK_ACCOUNT["private_key"],
+            }
+        }
+
+        result = manager.list_accounts_verbose()
+
+        entry = result["work"]
+        assert entry["fingerprint"] == "SHA256:abc123"
+        assert entry["host_aliases"] == ["github-work"]
+        assert entry["last_used"] is None
+        manager.ssh_manager.get_key_fingerprint.assert_called_once_with(
+            WORK_ACCOUNT["public_key"]
+        )
+
+    def test_degrades_gracefully_when_key_missing(self, manager):
+        account = {"name": "Work User", "email": "work@company.com"}
+        manager.config_manager.read_accounts.return_value = {"work": account}
+        manager.ssh_manager.list_host_aliases.return_value = {}
+
+        result = manager.list_accounts_verbose()
+
+        entry = result["work"]
+        assert entry["fingerprint"] is None
+        assert entry["host_aliases"] == []
+        assert entry["last_used"] is None
+        manager.ssh_manager.get_key_fingerprint.assert_not_called()
+
+    def test_ignores_unrelated_host_aliases(self, manager):
+        manager.config_manager.read_accounts.return_value = {"work": WORK_ACCOUNT}
+        manager.ssh_manager.get_key_fingerprint.return_value = "SHA256:abc123"
+        manager.ssh_manager.list_host_aliases.return_value = {
+            "github-personal": {
+                "hostname": "github.com",
+                "user": "git",
+                "identity_file": "/home/user/.ssh/id_rsa_personal",
+            }
+        }
+
+        result = manager.list_accounts_verbose()
+
+        assert result["work"]["host_aliases"] == []
+
+    def test_empty_accounts(self, manager):
+        manager.config_manager.read_accounts.return_value = {}
+        manager.ssh_manager.list_host_aliases.return_value = {}
+        assert manager.list_accounts_verbose() == {}
+
+
 class TestSwitchAccount:
     def test_fails_when_account_not_found(self, manager):
         manager.config_manager.get_account.return_value = None
