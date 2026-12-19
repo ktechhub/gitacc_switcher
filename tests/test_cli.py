@@ -453,6 +453,73 @@ class TestHandleList:
         assert "Jane Doe" in out
         assert "work" in out
 
+    def test_verbose_flag_parses(self, cli):
+        args = cli.parser.parse_args(["list", "--verbose"])
+        assert args.verbose is True
+
+    def test_verbose_shorthand_flag_parses(self, cli):
+        args = cli.parser.parse_args(["list", "-v"])
+        assert args.verbose is True
+
+    def test_default_not_verbose(self, cli):
+        args = cli.parser.parse_args(["list"])
+        assert args.verbose is False
+
+    def test_verbose_shows_extra_fields(self, cli, capsys):
+        cli.account_manager.list_accounts_verbose.return_value = {
+            "work": {
+                "name": "Work User",
+                "email": "work@co.com",
+                "fingerprint": "SHA256:abc123",
+                "host_aliases": ["github-work"],
+                "last_used": "2026-01-01T00:00:00+00:00",
+            }
+        }
+        cli.account_manager.config_manager.get_current_git_config.return_value = {
+            "name": None,
+            "email": None,
+        }
+        cli._handle_list(argparse.Namespace(verbose=True))
+        out = capsys.readouterr().out
+        assert "SHA256:abc123" in out
+        assert "github-work" in out
+        assert "2026-01-01T00:00:00+00:00" in out
+        cli.account_manager.list_accounts_verbose.assert_called_once()
+        cli.account_manager.list_accounts_detailed.assert_not_called()
+
+    def test_verbose_degrades_gracefully_for_missing_data(self, cli, capsys):
+        cli.account_manager.list_accounts_verbose.return_value = {
+            "work": {
+                "name": "Work User",
+                "email": "work@co.com",
+                "fingerprint": None,
+                "host_aliases": [],
+                "last_used": None,
+            }
+        }
+        cli.account_manager.config_manager.get_current_git_config.return_value = {
+            "name": None,
+            "email": None,
+        }
+        cli._handle_list(argparse.Namespace(verbose=True))
+        out = capsys.readouterr().out
+        assert "N/A" in out
+        assert "none" in out
+        assert "not tracked" in out
+
+    def test_non_verbose_omits_extra_fields(self, cli, capsys):
+        cli.account_manager.list_accounts_detailed.return_value = {
+            "work": {"name": "Work User", "email": "work@co.com"}
+        }
+        cli.account_manager.config_manager.get_current_git_config.return_value = {
+            "name": None,
+            "email": None,
+        }
+        cli._handle_list(argparse.Namespace(verbose=False))
+        out = capsys.readouterr().out
+        assert "Fingerprint" not in out
+        assert "Bound hosts" not in out
+
 
 # ---------------------------------------------------------------------------
 # run() — shorthand and dispatch

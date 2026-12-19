@@ -83,6 +83,7 @@ Examples:
   gitacc myaccount              Switch to an account (short form)
   gitacc remove myaccount       Remove an account
   gitacc list                   List all registered accounts
+  gitacc list --verbose         List accounts with fingerprint/hosts/last-used
   gitacc logout                 Logout current account
   gitacc status                 Show the currently active account
   gitacc prompt                 Print active account name (for shell prompts)
@@ -166,6 +167,13 @@ Examples:
             "list",
             help="List all registered accounts",
             description="Display all registered Git accounts",
+        )
+        parser.add_argument(
+            "-v",
+            "--verbose",
+            action="store_true",
+            help="Also show each account's key fingerprint, bound host "
+            "aliases, and last-used date",
         )
         parser.set_defaults(func=self._handle_list)
 
@@ -615,7 +623,12 @@ Examples:
 
     def _handle_list(self, args: argparse.Namespace) -> int:
         """Handle the 'list' command."""
-        accounts = self.account_manager.list_accounts_detailed()
+        verbose = getattr(args, "verbose", False)
+        accounts = (
+            self.account_manager.list_accounts_verbose()
+            if verbose
+            else self.account_manager.list_accounts_detailed()
+        )
         if not accounts:
             echo_color("y", "No accounts registered yet.")
             return 0
@@ -642,6 +655,14 @@ Examples:
             )
             suffix = " (active)" if is_active else ""
             print(f"  {marker} {label} ({email}){suffix}")
+
+            if verbose:
+                fingerprint = account_info.get("fingerprint") or "N/A (key unavailable)"
+                print(f"      Fingerprint: {fingerprint}")
+                host_aliases = account_info.get("host_aliases") or []
+                print(f"      Bound hosts: {', '.join(host_aliases) or 'none'}")
+                last_used = account_info.get("last_used") or "not tracked"
+                print(f"      Last used:   {last_used}")
 
         return 0
 
