@@ -537,6 +537,46 @@ class AccountManager:
 
         return result
 
+    def find_orphaned_accounts(self, max_key_age_days: int = 365) -> List[str]:
+        """Find registered accounts whose private key file no longer exists.
+
+        An account is orphaned when its `~/.gitacc` entry has no recorded
+        key file, or the key file it records is missing from disk (moved,
+        deleted, or the machine changed). Read-only; makes no changes.
+        Reuses `run_doctor`'s per-account check rather than duplicating it.
+
+        Args:
+            max_key_age_days: Passed through to `run_doctor`; irrelevant to
+                the orphan check itself but kept so the same report can be
+                reused by callers that want both.
+
+        Returns:
+            List of account names whose key file is missing.
+        """
+        report = self.run_doctor(max_key_age_days=max_key_age_days)
+        accounts = report.get("accounts", {})
+        return [name for name, check in accounts.items() if not check.get("exists")]
+
+    def remove_orphaned_accounts(self, account_names: List[str]) -> Dict[str, bool]:
+        """Remove `~/.gitacc` entries for accounts with no key file on disk.
+
+        Only removes the config entry — it never attempts to delete SSH key
+        files, since by definition an orphaned account's key file is
+        already missing. Callers are responsible for confirming with the
+        user before calling this; it does not prompt itself.
+
+        Args:
+            account_names: Account names to remove, typically the result of
+                `find_orphaned_accounts`.
+
+        Returns:
+            Dictionary mapping each given account name to whether its
+            removal from `~/.gitacc` succeeded.
+        """
+        return {
+            name: self.config_manager.remove_account(name) for name in account_names
+        }
+
     @staticmethod
     def _infer_key_type(private_key_path: str, account_name: str) -> Optional[str]:
         """Infer an account's SSH key type from its gitacc-managed key path.

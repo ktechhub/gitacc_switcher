@@ -743,6 +743,81 @@ class TestRunDoctor:
         assert report["key_ages"]["work"]["stale"] is True
 
 
+class TestFindOrphanedAccounts:
+    def test_returns_accounts_with_missing_key_file(self, manager):
+        manager.ssh_manager.is_ssh_agent_running.return_value = True
+        manager.config_manager.read_accounts.return_value = {
+            "work": {**WORK_ACCOUNT, "private_key": "/nonexistent/id_rsa_work"},
+            "personal": {**WORK_ACCOUNT, "private_key": "/nonexistent/id_rsa_personal"},
+        }
+        manager.ssh_manager.check_key_file.return_value = {
+            "exists": False,
+            "readable": False,
+            "permissions_ok": False,
+        }
+
+        assert set(manager.find_orphaned_accounts()) == {"work", "personal"}
+
+    def test_excludes_accounts_whose_key_exists(self, manager, tmp_path):
+        key = tmp_path / "id_rsa_work"
+        key.write_text("private")
+        key.chmod(0o600)
+        manager.ssh_manager.is_ssh_agent_running.return_value = True
+        manager.config_manager.read_accounts.return_value = {
+            "work": {**WORK_ACCOUNT, "private_key": str(key)}
+        }
+        manager.ssh_manager.check_key_file.return_value = {
+            "exists": True,
+            "readable": True,
+            "permissions_ok": True,
+        }
+
+        assert manager.find_orphaned_accounts() == []
+
+    def test_flags_account_with_no_private_key_recorded(self, manager):
+        manager.ssh_manager.is_ssh_agent_running.return_value = True
+        manager.config_manager.read_accounts.return_value = {
+            "broken": {"name": "Broken", "email": "b@co.com"}
+        }
+
+        assert manager.find_orphaned_accounts() == ["broken"]
+
+    def test_no_orphans_when_no_accounts(self, manager):
+        manager.ssh_manager.is_ssh_agent_running.return_value = True
+        manager.config_manager.read_accounts.return_value = {}
+
+        assert manager.find_orphaned_accounts() == []
+
+
+class TestRemoveOrphanedAccounts:
+    def test_removes_each_given_account(self, manager):
+        manager.config_manager.remove_account.side_effect = [True, True]
+
+        results = manager.remove_orphaned_accounts(["work", "personal"])
+
+        assert results == {"work": True, "personal": True}
+        manager.config_manager.remove_account.assert_any_call("work")
+        manager.config_manager.remove_account.assert_any_call("personal")
+
+    def test_reports_failure_for_account_that_could_not_be_removed(self, manager):
+        manager.config_manager.remove_account.return_value = False
+
+        results = manager.remove_orphaned_accounts(["work"])
+
+        assert results == {"work": False}
+
+    def test_does_not_touch_ssh_manager(self, manager):
+        manager.config_manager.remove_account.return_value = True
+
+        manager.remove_orphaned_accounts(["work"])
+
+        manager.ssh_manager.delete_ssh_key.assert_not_called()
+
+    def test_empty_list_removes_nothing(self, manager):
+        assert manager.remove_orphaned_accounts([]) == {}
+        manager.config_manager.remove_account.assert_not_called()
+
+
 class TestCheckKeyAges:
     def test_skips_accounts_without_created_at(self, manager):
         manager.config_manager.read_accounts.return_value = {"work": WORK_ACCOUNT}
