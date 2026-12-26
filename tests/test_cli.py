@@ -93,6 +93,24 @@ class TestParserCommands:
         args = cli.parser.parse_args(["doctor", "--max-key-age-days", "30"])
         assert args.max_key_age_days == 30
 
+    def test_doctor_clean_defaults_to_false(self, cli):
+        args = cli.parser.parse_args(["doctor"])
+        assert args.clean is False
+        assert args.yes is False
+
+    def test_doctor_clean_flag(self, cli):
+        args = cli.parser.parse_args(["doctor", "--clean"])
+        assert args.clean is True
+
+    def test_doctor_clean_with_yes_flag(self, cli):
+        args = cli.parser.parse_args(["doctor", "--clean", "--yes"])
+        assert args.clean is True
+        assert args.yes is True
+
+    def test_doctor_yes_short_flag(self, cli):
+        args = cli.parser.parse_args(["doctor", "--clean", "-y"])
+        assert args.yes is True
+
     def test_rotate_parses_account(self, cli):
         args = cli.parser.parse_args(["rotate", "mywork"])
         assert args.command == "rotate"
@@ -365,6 +383,84 @@ class TestHandlers:
         }
         cli._handle_doctor(argparse.Namespace(max_key_age_days=30))
         cli.account_manager.run_doctor.assert_called_once_with(max_key_age_days=30)
+
+    def test_handle_doctor_clean_no_orphans(self, cli, capsys):
+        cli.account_manager.run_doctor.return_value = {
+            "agent_running": True,
+            "accounts": {
+                "work": {"exists": True, "readable": True, "permissions_ok": True}
+            },
+        }
+        result = cli._handle_doctor(argparse.Namespace(clean=True, yes=False))
+        out = capsys.readouterr().out
+        assert result == 0
+        assert "No orphaned accounts to clean up." in out
+        cli.account_manager.remove_orphaned_accounts.assert_not_called()
+
+    def test_handle_doctor_clean_with_yes_removes_without_prompting(self, cli, capsys):
+        cli.account_manager.run_doctor.return_value = {
+            "agent_running": True,
+            "accounts": {
+                "work": {"exists": False, "readable": False, "permissions_ok": False}
+            },
+        }
+        cli.account_manager.remove_orphaned_accounts.return_value = {"work": True}
+        result = cli._handle_doctor(argparse.Namespace(clean=True, yes=True))
+        out = capsys.readouterr().out
+        assert result == 1  # missing key still reported as an error
+        assert 'Removed orphaned account "work"' in out
+        cli.account_manager.remove_orphaned_accounts.assert_called_once_with(["work"])
+
+    def test_handle_doctor_clean_prompts_and_removes_on_yes(self, cli, capsys):
+        cli.account_manager.run_doctor.return_value = {
+            "agent_running": True,
+            "accounts": {
+                "work": {"exists": False, "readable": False, "permissions_ok": False}
+            },
+        }
+        cli.account_manager.remove_orphaned_accounts.return_value = {"work": True}
+        with patch("gitacc_switcher.cli.ask_yes_no", return_value=True) as ask:
+            result = cli._handle_doctor(argparse.Namespace(clean=True, yes=False))
+        out = capsys.readouterr().out
+        ask.assert_called_once()
+        assert 'Removed orphaned account "work"' in out
+        cli.account_manager.remove_orphaned_accounts.assert_called_once_with(["work"])
+
+    def test_handle_doctor_clean_prompts_and_skips_on_no(self, cli, capsys):
+        cli.account_manager.run_doctor.return_value = {
+            "agent_running": True,
+            "accounts": {
+                "work": {"exists": False, "readable": False, "permissions_ok": False}
+            },
+        }
+        with patch("gitacc_switcher.cli.ask_yes_no", return_value=False):
+            cli._handle_doctor(argparse.Namespace(clean=True, yes=False))
+        out = capsys.readouterr().out
+        assert "Skipped removing orphaned accounts." in out
+        cli.account_manager.remove_orphaned_accounts.assert_not_called()
+
+    def test_handle_doctor_clean_reports_failed_removal(self, cli, capsys):
+        cli.account_manager.run_doctor.return_value = {
+            "agent_running": True,
+            "accounts": {
+                "work": {"exists": False, "readable": False, "permissions_ok": False}
+            },
+        }
+        cli.account_manager.remove_orphaned_accounts.return_value = {"work": False}
+        result = cli._handle_doctor(argparse.Namespace(clean=True, yes=True))
+        out = capsys.readouterr().out
+        assert result == 1
+        assert 'Failed to remove orphaned account "work"' in out
+
+    def test_handle_doctor_without_clean_does_not_touch_removal(self, cli, capsys):
+        cli.account_manager.run_doctor.return_value = {
+            "agent_running": True,
+            "accounts": {
+                "work": {"exists": False, "readable": False, "permissions_ok": False}
+            },
+        }
+        cli._handle_doctor(argparse.Namespace())
+        cli.account_manager.remove_orphaned_accounts.assert_not_called()
 
     def test_handle_rotate_success(self, cli):
         cli.account_manager.rotate_key.return_value = True

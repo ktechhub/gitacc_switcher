@@ -14,7 +14,7 @@ from . import __version__
 from .account_manager import AccountManager
 from .completion import get_account_names
 from .shell_hook import get_hook_script, get_supported_shells
-from .utils import echo_color, get_ssh_key_types
+from .utils import ask_yes_no, echo_color, get_ssh_key_types
 
 
 class CLI:
@@ -215,6 +215,18 @@ Examples:
             type=int,
             default=365,
             help="Age in days above which a key is flagged as stale " "(default: 365)",
+        )
+        parser.add_argument(
+            "--clean",
+            action="store_true",
+            help="Remove registered accounts whose key file no longer exists "
+            "on disk (prompts for confirmation unless --yes is also given)",
+        )
+        parser.add_argument(
+            "--yes",
+            "-y",
+            action="store_true",
+            help="Skip the confirmation prompt when used with --clean",
         )
         parser.set_defaults(func=self._handle_doctor)
 
@@ -729,6 +741,37 @@ Examples:
                     f'(created {age_info.get("created_at")}) — consider '
                     f'"gitacc rotate {account_name}"',
                 )
+
+        if getattr(args, "clean", False):
+            orphaned = [
+                account_name
+                for account_name, check in accounts.items()
+                if not check.get("exists")
+            ]
+            if not orphaned:
+                echo_color("g", "No orphaned accounts to clean up.")
+            else:
+                echo_color(
+                    "y",
+                    "Orphaned accounts (key file missing): " + ", ".join(orphaned),
+                )
+                if getattr(args, "yes", False) or ask_yes_no(
+                    "Remove these accounts from ~/.gitacc?"
+                ):
+                    results = self.account_manager.remove_orphaned_accounts(orphaned)
+                    for account_name, removed in results.items():
+                        if removed:
+                            echo_color(
+                                "g", f'✓ Removed orphaned account "{account_name}"'
+                            )
+                        else:
+                            echo_color(
+                                "r",
+                                f'✗ Failed to remove orphaned account "{account_name}"',
+                            )
+                            all_ok = False
+                else:
+                    echo_color("y", "Skipped removing orphaned accounts.")
 
         return 0 if all_ok else 1
 
