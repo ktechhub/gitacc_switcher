@@ -420,7 +420,7 @@ class TestHandlers:
         }
         cli.account_manager.remove_orphaned_accounts.return_value = {"work": True}
         with patch("gitacc_switcher.cli.ask_yes_no", return_value=True) as ask:
-            result = cli._handle_doctor(argparse.Namespace(clean=True, yes=False))
+            cli._handle_doctor(argparse.Namespace(clean=True, yes=False))
         out = capsys.readouterr().out
         ask.assert_called_once()
         assert 'Removed orphaned account "work"' in out
