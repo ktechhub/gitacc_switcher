@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.10.0](https://github.com/ktechhub/gitacc_switcher/compare/gitacc-switcher-v1.9.0...gitacc-switcher-v1.10.0) (2026-12-26)
+
+
+### Features
+
+* detect and clean up orphaned accounts via doctor --clean ([cbffa8d](https://github.com/ktechhub/gitacc_switcher/commit/cbffa8d76fc94d69eb2a5b228662b4223378d757))
+* detect and clean up orphaned accounts via doctor --clean ([#70](https://github.com/ktechhub/gitacc_switcher/issues/70)) ([b252aea](https://github.com/ktechhub/gitacc_switcher/commit/b252aeaf7c256ff42d7141a6715c9f2129f09f73))
+
 ## [1.9.0](https://github.com/ktechhub/gitacc_switcher/compare/gitacc-switcher-v1.8.0...gitacc-switcher-v1.9.0) (2026-12-13)
 
 
