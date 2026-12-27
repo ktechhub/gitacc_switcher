@@ -302,6 +302,45 @@ class AccountManager:
         """
         return self.config_manager.read_accounts()
 
+    def list_accounts_verbose(self) -> Dict[str, Dict[str, object]]:
+        """List all registered accounts with extended details for `list --verbose`.
+
+        Extends `list_accounts_detailed`'s info with each account's SSH key
+        fingerprint, the host aliases (#32) bound to its key, and a
+        last-used timestamp. Last-used isn't tracked anywhere yet, so that
+        field is always None. Any other optional data that can't be read
+        (e.g. a deleted key file) also comes back as None/empty rather than
+        raising, so callers can degrade gracefully per-account.
+
+        Returns:
+            Dictionary mapping account name to its base info plus
+            'fingerprint' (str or None), 'host_aliases' (list of alias
+            names), and 'last_used' (always None for now).
+        """
+        accounts = self.config_manager.read_accounts()
+        host_aliases = self.ssh_manager.list_host_aliases()
+
+        verbose_accounts = {}
+        for account_name, info in accounts.items():
+            entry = dict(info)
+            public_key = info.get("public_key")
+            entry["fingerprint"] = (
+                self.ssh_manager.get_key_fingerprint(public_key) if public_key else None
+            )
+
+            private_key = info.get("private_key")
+            entry["host_aliases"] = sorted(
+                alias
+                for alias, alias_info in host_aliases.items()
+                if private_key and alias_info.get("identity_file") == private_key
+            )
+
+            entry["last_used"] = None
+
+            verbose_accounts[account_name] = entry
+
+        return verbose_accounts
+
     def account_exists(self, account_name: str) -> bool:
         """Check if an account exists.
 
