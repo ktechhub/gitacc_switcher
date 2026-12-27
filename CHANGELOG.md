@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.11.0](https://github.com/ktechhub/gitacc_switcher/compare/gitacc-switcher-v1.10.0...gitacc-switcher-v1.11.0) (2026-12-27)
+
+
+### Features
+
+* add --verbose flag to list command ([#68](https://github.com/ktechhub/gitacc_switcher/issues/68)) ([05086bd](https://github.com/ktechhub/gitacc_switcher/commit/05086bda9859365b6bc0c5dd187d2663e52fae51))
+
 ## [1.10.0](https://github.com/ktechhub/gitacc_switcher/compare/gitacc-switcher-v1.9.0...gitacc-switcher-v1.10.0) (2026-12-26)
 
 
