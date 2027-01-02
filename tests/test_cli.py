@@ -3,6 +3,7 @@
 import sys
 import argparse
 import pytest
+from pathlib import Path
 from unittest.mock import patch
 from gitacc_switcher.cli import CLI
 
@@ -78,6 +79,16 @@ class TestParserCommands:
     def test_init_parses_account(self, cli):
         args = cli.parser.parse_args(["init", "mywork"])
         assert args.account_name == "mywork"
+
+    def test_init_template_defaults_to_none(self, cli):
+        args = cli.parser.parse_args(["init", "mywork"])
+        assert args.template is None
+
+    def test_init_template_flag(self, cli):
+        args = cli.parser.parse_args(
+            ["init", "mywork", "--template", "examples/team-template.ini"]
+        )
+        assert args.template == "examples/team-template.ini"
 
     def test_verify_command(self, cli):
         assert cli.parser.parse_args(["verify"]).command == "verify"
@@ -475,7 +486,22 @@ class TestHandlers:
 
     def test_handle_init_success(self, cli):
         cli.account_manager.init_repo.return_value = True
-        assert cli._handle_init(argparse.Namespace(account_name="work")) == 0
+        assert (
+            cli._handle_init(argparse.Namespace(account_name="work", template=None))
+            == 0
+        )
+        cli.account_manager.init_repo.assert_called_once_with("work", template=None)
+
+    def test_handle_init_passes_template_as_path(self, cli):
+        cli.account_manager.init_repo.return_value = True
+        cli._handle_init(
+            argparse.Namespace(
+                account_name="newdev", template="examples/team-template.ini"
+            )
+        )
+        cli.account_manager.init_repo.assert_called_once_with(
+            "newdev", template=Path("examples/team-template.ini")
+        )
 
     def test_handle_update_success(self, cli):
         cli.account_manager.update_account.return_value = True

@@ -89,6 +89,9 @@ Examples:
   gitacc prompt                 Print active account name (for shell prompts)
   gitacc doctor                 Run health checks on the SSH agent and keys
   gitacc init myaccount         Initialize repo with account validation
+  gitacc init myaccount --template examples/team-template.ini
+                                Initialize repo, creating the account from
+                                a team template if it doesn't exist yet
   gitacc verify                 Verify current account matches repo
   gitacc update myaccount       Update Git name for an account
   gitacc rotate myaccount       Regenerate the SSH key for an account
@@ -248,6 +251,15 @@ Examples:
         account_arg = parser.add_argument(
             "account_name",
             help="Account name to set as expected for this repository",
+        )
+        parser.add_argument(
+            "--template",
+            dest="template",
+            help="Path to a team config template file (same INI shape as "
+            "~/.gitacc) describing a default SSH key type and host alias "
+            "pattern. Applied only if the account doesn't already exist, "
+            "so a new developer gets the team's conventions without "
+            "needing them explained verbally.",
         )
         if argcomplete:
             account_arg.completer = lambda **kwargs: get_account_names()
@@ -798,7 +810,10 @@ Examples:
 
     def _handle_init(self, args: argparse.Namespace) -> int:
         """Handle the 'init' command."""
-        success = self.account_manager.init_repo(args.account_name)
+        template = getattr(args, "template", None)
+        success = self.account_manager.init_repo(
+            args.account_name, template=Path(template) if template else None
+        )
         return 0 if success else 1
 
     def _handle_verify(self, args: argparse.Namespace) -> int:

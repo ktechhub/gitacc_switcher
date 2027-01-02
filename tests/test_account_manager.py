@@ -502,6 +502,189 @@ class TestAddAccount:
         assert kwargs["created_at"] == "2026-01-01T00:00:00+00:00"
 
 
+class TestParseTemplate:
+    def test_reads_template_section(self, tmp_path):
+        template_file = tmp_path / "team.ini"
+        template_file.write_text(
+            "# a comment\n"
+            "[template]\n"
+            "\tkey_type = ed25519\n"
+            "\thost_alias_pattern = github-{account}\n"
+        )
+        with patch("gitacc_switcher.account_manager.ConfigManager"), patch(
+            "gitacc_switcher.account_manager.SSHManager"
+        ), patch("gitacc_switcher.account_manager.HookManager"):
+            manager = AccountManager()
+
+        values = manager._parse_template(template_file)
+
+        assert values == {
+            "key_type": "ed25519",
+            "host_alias_pattern": "github-{account}",
+        }
+
+    def test_ignores_other_sections(self, manager, tmp_path):
+        template_file = tmp_path / "team.ini"
+        template_file.write_text(
+            "[other]\n\tkey_type = rsa\n[template]\n\tkey_type = ed25519\n"
+        )
+        values = manager._parse_template(template_file)
+        assert values == {"key_type": "ed25519"}
+
+    def test_missing_file_returns_none(self, manager, tmp_path):
+        assert manager._parse_template(tmp_path / "missing.ini") is None
+
+
+class TestCreateAccountFromTemplate:
+    def _setup(self, manager, tmp_path, template_body):
+        template_file = tmp_path / "team.ini"
+        template_file.write_text(template_body)
+        key = tmp_path / "id_ed25519_test"
+        key_pub = tmp_path / "id_ed25519_test.pub"
+        key.write_text("private")
+        key_pub.write_text("ssh-ed25519 AAAA test@test.com")
+        manager.ssh_manager.generate_ssh_key.return_value = (str(key), str(key_pub))
+        manager.ssh_manager.get_public_key_content.return_value = (
+            "ssh-ed25519 AAAA test@test.com"
+        )
+        manager.config_manager.add_account.return_value = True
+        # `add_host_alias` looks the freshly created account back up to get
+        # its private key path.
+        manager.config_manager.get_account.return_value = {
+            "private_key": str(key),
+            "public_key": str(key_pub),
+        }
+        return template_file
+
+    def test_happy_path_creates_account_and_host_alias(self, manager, tmp_path):
+        template_file = self._setup(
+            manager,
+            tmp_path,
+            "[template]\n\tkey_type = ed25519\n"
+            "\thost_alias_pattern = github-{account}\n",
+        )
+        manager.ssh_manager.add_host_alias.return_value = True
+
+        with patch("builtins.input", side_effect=["New Dev", "newdev@co.com"]):
+            result = manager._create_account_from_template("newdev", template_file)
+
+        assert result is True
+        manager.ssh_manager.generate_ssh_key.assert_called_once_with(
+            "ed25519", "newdev", "newdev@co.com", None
+        )
+        manager.config_manager.add_account.assert_called_once()
+        args, kwargs = manager.config_manager.add_account.call_args
+        assert args[0] == "newdev"
+        assert args[1] == "New Dev"
+        assert args[2] == "newdev@co.com"
+        assert kwargs["sign"] is False
+        manager.ssh_manager.add_host_alias.assert_called_once_with(
+            "github-newdev", "github.com", str(tmp_path / "id_ed25519_test"), "git"
+        )
+
+    def test_defaults_git_name_to_account_name(self, manager, tmp_path):
+        template_file = self._setup(manager, tmp_path, "[template]\n\tkey_type = rsa\n")
+
+        with patch("builtins.input", side_effect=["", "newdev@co.com"]):
+            result = manager._create_account_from_template("newdev", template_file)
+
+        assert result is True
+        args, _ = manager.config_manager.add_account.call_args
+        assert args[1] == "newdev"
+
+    def test_no_host_alias_pattern_skips_alias(self, manager, tmp_path):
+        template_file = self._setup(manager, tmp_path, "[template]\n\tkey_type = rsa\n")
+
+        with patch("builtins.input", side_effect=["New Dev", "newdev@co.com"]):
+            result = manager._create_account_from_template("newdev", template_file)
+
+        assert result is True
+        manager.ssh_manager.add_host_alias.assert_not_called()
+
+    def test_missing_template_file_fails(self, manager, tmp_path):
+        result = manager._create_account_from_template(
+            "newdev", tmp_path / "missing.ini"
+        )
+        assert result is False
+        manager.ssh_manager.generate_ssh_key.assert_not_called()
+
+    def test_invalid_key_type_fails(self, manager, tmp_path):
+        template_file = tmp_path / "team.ini"
+        template_file.write_text("[template]\n\tkey_type = bogus\n")
+        result = manager._create_account_from_template("newdev", template_file)
+        assert result is False
+        manager.ssh_manager.generate_ssh_key.assert_not_called()
+
+    def test_empty_email_fails(self, manager, tmp_path):
+        template_file = tmp_path / "team.ini"
+        template_file.write_text("[template]\n\tkey_type = rsa\n")
+        with patch("builtins.input", side_effect=["New Dev", ""]):
+            result = manager._create_account_from_template("newdev", template_file)
+        assert result is False
+        manager.ssh_manager.generate_ssh_key.assert_not_called()
+
+    def test_ssh_key_generation_failure_fails(self, manager, tmp_path):
+        template_file = tmp_path / "team.ini"
+        template_file.write_text("[template]\n\tkey_type = rsa\n")
+        manager.ssh_manager.generate_ssh_key.return_value = (None, None)
+        with patch("builtins.input", side_effect=["New Dev", "newdev@co.com"]):
+            result = manager._create_account_from_template("newdev", template_file)
+        assert result is False
+        manager.config_manager.add_account.assert_not_called()
+
+
+class TestInitRepo:
+    def test_fails_when_not_a_git_repo(self, manager):
+        manager.config_manager.is_git_repo.return_value = False
+        assert manager.init_repo("work") is False
+
+    def test_fails_when_account_missing_and_no_template(self, manager):
+        manager.config_manager.is_git_repo.return_value = True
+        manager.config_manager.get_account.return_value = None
+        assert manager.init_repo("work") is False
+        manager.config_manager.set_repo_expected_account.assert_not_called()
+
+    def test_existing_account_ignores_template(self, manager, tmp_path):
+        manager.config_manager.is_git_repo.return_value = True
+        manager.config_manager.get_account.return_value = WORK_ACCOUNT
+        manager.config_manager.set_repo_expected_account.return_value = True
+        manager.hook_manager.install_pre_commit_hook.return_value = True
+
+        with patch.object(manager, "_create_account_from_template") as mock_create:
+            result = manager.init_repo("work", template=tmp_path / "team.ini")
+
+        assert result is True
+        mock_create.assert_not_called()
+
+    def test_creates_account_from_template_when_missing(self, manager, tmp_path):
+        manager.config_manager.is_git_repo.return_value = True
+        manager.config_manager.get_account.return_value = None
+        manager.config_manager.set_repo_expected_account.return_value = True
+        manager.hook_manager.install_pre_commit_hook.return_value = True
+        template_file = tmp_path / "team.ini"
+        template_file.write_text("[template]\n\tkey_type = rsa\n")
+
+        with patch.object(
+            manager, "_create_account_from_template", return_value=True
+        ) as mock_create:
+            result = manager.init_repo("newdev", template=template_file)
+
+        assert result is True
+        mock_create.assert_called_once_with("newdev", template_file)
+        manager.config_manager.set_repo_expected_account.assert_called_once()
+
+    def test_fails_when_template_creation_fails(self, manager, tmp_path):
+        manager.config_manager.is_git_repo.return_value = True
+        manager.config_manager.get_account.return_value = None
+        template_file = tmp_path / "team.ini"
+
+        with patch.object(manager, "_create_account_from_template", return_value=False):
+            result = manager.init_repo("newdev", template=template_file)
+
+        assert result is False
+        manager.config_manager.set_repo_expected_account.assert_not_called()
+
+
 class TestGetActiveAccountName:
     def test_matches_account_by_identity(self, manager):
         manager.config_manager.is_git_repo.return_value = False
