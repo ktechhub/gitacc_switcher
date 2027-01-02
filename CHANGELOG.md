@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.12.0](https://github.com/ktechhub/gitacc_switcher/compare/gitacc-switcher-v1.11.0...gitacc-switcher-v1.12.0) (2027-01-02)
+
+
+### Features
+
+* apply a team config template when initializing a new account ([69109aa](https://github.com/ktechhub/gitacc_switcher/commit/69109aa748154d65d956d577fe33ceb40455225f))
+* apply a team config template when initializing a new account ([#75](https://github.com/ktechhub/gitacc_switcher/issues/75)) ([407d722](https://github.com/ktechhub/gitacc_switcher/commit/407d722e0d274175c0c45ee941459e2c90e65680))
+
 ## [1.11.0](https://github.com/ktechhub/gitacc_switcher/compare/gitacc-switcher-v1.10.0...gitacc-switcher-v1.11.0) (2026-12-27)
 
 
