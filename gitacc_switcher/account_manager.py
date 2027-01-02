@@ -2,6 +2,7 @@
 
 import getpass
 import json
+import re
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -817,12 +818,136 @@ class AccountManager:
             "matched_key_account": matched_key_account,
         }
 
-    def init_repo(self, account_name: str, repo_path: Optional[Path] = None) -> bool:
+    def _parse_template(self, template_path: Path) -> Optional[Dict[str, str]]:
+        """Parse a team config template's `[template]` section.
+
+        Reuses the same `[section]` / tab-indented `key = value` shape as
+        `~/.gitacc` (see `ConfigManager.read_accounts`) rather than
+        inventing a new file format.
+
+        Args:
+            template_path: Path to the template file
+
+        Returns:
+            Dictionary of the `[template]` section's key/value pairs, or
+            None if the file couldn't be read.
+        """
+        try:
+            with open(template_path, "r") as f:
+                lines = f.readlines()
+        except OSError:
+            return None
+
+        values: Dict[str, str] = {}
+        in_template_section = False
+        for line in lines:
+            line = line.rstrip()
+            section_match = re.match(r"^\s*\[([^\]]+)\]\s*$", line)
+            if section_match:
+                in_template_section = section_match.group(1).strip() == "template"
+                continue
+            if not in_template_section:
+                continue
+            kv_match = re.match(r"^\s*(\w+)\s*=\s*(.+)$", line)
+            if kv_match:
+                values[kv_match.group(1).strip()] = kv_match.group(2).strip()
+        return values
+
+    def _create_account_from_template(
+        self, account_name: str, template_path: Path
+    ) -> bool:
+        """Create a new account non-interactively from a team template.
+
+        Applies the template's SSH key type and host alias pattern instead
+        of `add_account`'s full interactive prompts, so onboarding a
+        developer onto a team's conventions doesn't require explaining them
+        verbally. Git name and email are personal, not part of the
+        template, so they're still asked for.
+
+        Args:
+            account_name: Account identifier to create
+            template_path: Path to the template file
+
+        Returns:
+            True if successful, False otherwise
+        """
+        template = self._parse_template(template_path)
+        if template is None:
+            echo_color("r", f'Could not read template file "{template_path}"!')
+            return False
+
+        key_type = template.get("key_type", "rsa")
+        if not validate_ssh_key_type(key_type):
+            echo_color("r", f'Template has invalid SSH key type: "{key_type}"')
+            return False
+
+        git_name_prompt = (
+            f"Enter Git name (default: {account_name}, press Enter to use same): "
+        )
+        git_name = input(git_name_prompt).strip() or account_name
+
+        email = input("Enter your git user email: ").strip()
+        if not email:
+            echo_color("r", "Email cannot be empty!")
+            return False
+
+        private_key, public_key = self.ssh_manager.generate_ssh_key(
+            key_type, account_name, email, None
+        )
+        if not private_key or not public_key:
+            echo_color("r", "Failed to generate SSH keys!")
+            return False
+
+        created_at = datetime.now(timezone.utc).isoformat()
+        success = self.config_manager.add_account(
+            account_name,
+            git_name,
+            email,
+            private_key,
+            public_key,
+            sign=False,
+            created_at=created_at,
+        )
+        if not success:
+            echo_color("r", "Failed to save account info!")
+            return False
+
+        public_key_content = self.ssh_manager.get_public_key_content(public_key)
+        if public_key_content:
+            echo_color("g", "Your SSH public key is:")
+            print(public_key_content)
+            echo_color("g", "Paste it to your SSH keys in github or server.")
+
+        host_alias_pattern = template.get("host_alias_pattern")
+        if host_alias_pattern:
+            host_alias = host_alias_pattern.format(account=account_name)
+            self.add_host_alias(
+                account_name,
+                host_alias,
+                template.get("hostname", "github.com"),
+                template.get("ssh_user", "git"),
+            )
+
+        echo_color(
+            "g", f'Account "{account_name}" created from template "{template_path}"'
+        )
+        return True
+
+    def init_repo(
+        self,
+        account_name: str,
+        repo_path: Optional[Path] = None,
+        template: Optional[Path] = None,
+    ) -> bool:
         """Initialize repository with expected account and install pre-commit hook.
 
         Args:
             account_name: Account name to set as expected for this repo
             repo_path: Path to repository (default: current directory)
+            template: Path to a team config template file. If the account
+                doesn't already exist, it's created from the template's key
+                type and host alias pattern instead of failing. Ignored if
+                the account already exists.
 
         Returns:
             True if successful, False otherwise
@@ -831,11 +956,15 @@ class AccountManager:
             echo_color("r", "Not a Git repository!")
             return False
 
-        # Verify account exists
+        # Verify account exists, or create it from the template
         account_info = self.config_manager.get_account(account_name)
         if not account_info:
-            echo_color("r", f'Account "{account_name}" not found!')
-            return False
+            if template:
+                if not self._create_account_from_template(account_name, template):
+                    return False
+            else:
+                echo_color("r", f'Account "{account_name}" not found!')
+                return False
 
         # Set expected account
         if not self.config_manager.set_repo_expected_account(account_name, repo_path):
